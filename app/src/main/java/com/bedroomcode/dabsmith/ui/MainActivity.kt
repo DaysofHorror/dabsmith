@@ -46,6 +46,9 @@ class MainActivity : ComponentActivity() {
         Configuration.getInstance().apply {
             load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
             userAgentValue = packageName
+            // Keep map tiles in the app's own storage (shared storage is blocked on modern Android).
+            osmdroidBasePath = java.io.File(filesDir, "osmdroid").apply { mkdirs() }
+            osmdroidTileCache = java.io.File(cacheDir, "osmdroid-tiles").apply { mkdirs() }
         }
         enableEdgeToEdge()
         hasLocation.value = checkLocation()

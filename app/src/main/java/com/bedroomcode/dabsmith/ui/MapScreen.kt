@@ -11,12 +11,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bedroomcode.dabsmith.core.Level
 import com.bedroomcode.dabsmith.data.Heard
@@ -47,7 +47,8 @@ fun MapScreen(modifier: Modifier) {
     var busy by remember { mutableStateOf(false) }
     var followMe by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val ctx = LocalContext.current
+    val lifecycle = (ctx as androidx.activity.ComponentActivity).lifecycle
 
     val target = if (onlyStation) listening else null
     val targetNow = rememberUpdatedState(target)
@@ -57,7 +58,16 @@ fun MapScreen(modifier: Modifier) {
     val dynamic = remember { mutableListOf<Overlay>() }
     val me = remember { arrayOfNulls<Marker>(1) }
     var job by remember { mutableStateOf<Job?>(null) }
-    var mapRef by remember { mutableStateOf<MapView?>(null) }
+    val mapView = remember {
+        MapView(ctx).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            controller.setZoom(11.0)
+            val loc = AppGraph.location.fix.value
+            controller.setCenter(if (loc != null) GeoPoint(loc.latitude, loc.longitude) else GeoPoint(53.70, -2.32))
+        }
+    }
+    val mapRef: MapView? = mapView
 
     fun redraw(map: MapView) {
         val engine = AppGraph.repo.engine ?: return
@@ -66,90 +76,93 @@ fun MapScreen(modifier: Modifier) {
         job?.cancel()
         job = scope.launch {
             busy = true
-            val cols = 56
-            val rows = (cols * map.height / map.width.toFloat()).toInt().coerceIn(20, 120)
-            val p = AppGraph.params.value
-            val t = targetNow.value
-            val bmp = withContext(Dispatchers.Default) {
-                val g = engine.grid(bb.latNorth, bb.latSouth, bb.lonWest, bb.lonEast, cols, rows, t, p)
-                val px = IntArray(g.size) { levelArgb(Level.of(g[it]), 150) }
-                Bitmap.createBitmap(px, cols, rows, Bitmap.Config.ARGB_8888)
-            }
-            heat[0]?.let { map.overlays.remove(it) }
-            val ov = GroundOverlay().apply {
-                image = bmp
-                setPosition(GeoPoint(bb.latNorth, bb.lonWest), GeoPoint(bb.latSouth, bb.lonEast))
-            }
-            map.overlays.add(0, ov)
-            heat[0] = ov
+            try {
+                val cols = 56
+                val rows = (cols * map.height / map.width.toFloat()).toInt().coerceIn(20, 120)
+                val p = AppGraph.params.value
+                val t = targetNow.value
+                val bmp = withContext(Dispatchers.Default) {
+                    val g = engine.grid(bb.latNorth, bb.latSouth, bb.lonWest, bb.lonEast, cols, rows, t, p)
+                    val px = IntArray(g.size) { levelArgb(Level.of(g[it]), 150) }
+                    Bitmap.createBitmap(px, cols, rows, Bitmap.Config.ARGB_8888)
+                }
+                heat[0]?.let { map.overlays.remove(it) }
+                val ov = GroundOverlay().apply {
+                    image = bmp
+                    setPosition(GeoPoint(bb.latNorth, bb.lonWest), GeoPoint(bb.latSouth, bb.lonEast))
+                }
+                map.overlays.add(0, ov)
+                heat[0] = ov
 
-            // Transmitters in view carrying the target (or everything), plus logged reception.
-            dynamic.forEach { map.overlays.remove(it) }
-            dynamic.clear()
-            val sites = engine.sites.filter {
-                it.lat in bb.latSouth..bb.latNorth && it.lon in bb.lonWest..bb.lonEast &&
-                    (t == null || it.services.any { s -> s.equals(t, true) })
-            }.distinctBy { it.siteName }.take(80)
-            sites.forEach { s ->
-                dynamic += Marker(map).apply {
-                    position = GeoPoint(s.lat, s.lon)
-                    icon = dot(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 26)
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    title = s.siteName
-                    snippet = engine.sites.filter { it.siteName == s.siteName }.joinToString("\n") {
-                        "${it.ensembleName} (${it.block}) · ${"%.0f".format(it.erpW)} W"
-                    }
-                }
-            }
-            AppGraph.logs.logs.value.filter { it.lat in bb.latSouth..bb.latNorth && it.lon in bb.lonWest..bb.lonEast }
-                .forEach { l ->
-                    val col = when (l.heard) { Heard.CLEAR -> Level.STRONG; Heard.BREAKING -> Level.PATCHY; Heard.LOST -> Level.NONE }
+                // Transmitters in view carrying the target (or everything), plus logged reception.
+                dynamic.forEach { map.overlays.remove(it) }
+                dynamic.clear()
+                val sites = engine.sites.filter {
+                    it.lat in bb.latSouth..bb.latNorth && it.lon in bb.lonWest..bb.lonEast &&
+                        (t == null || it.services.any { s -> s.equals(t, true) })
+                }.distinctBy { it.siteName }.take(80)
+                sites.forEach { s ->
                     dynamic += Marker(map).apply {
-                        position = GeoPoint(l.lat, l.lon)
-                        icon = dot(levelArgb(col, 255), 0xFF000000.toInt(), 34)
+                        position = GeoPoint(s.lat, s.lon)
+                        icon = dot(0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 26)
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        title = "You logged: ${l.heard.label}"
-                        snippet = l.station ?: "Any DAB"
+                        title = s.siteName
+                        snippet = engine.sites.filter { it.siteName == s.siteName }.joinToString("\n") {
+                            "${it.ensembleName} (${it.block}) · ${"%.0f".format(it.erpW)} W"
+                        }
                     }
                 }
-            map.overlays.addAll(1, dynamic)
-            map.invalidate()
-            busy = false
+                AppGraph.logs.logs.value.filter { it.lat in bb.latSouth..bb.latNorth && it.lon in bb.lonWest..bb.lonEast }
+                    .forEach { l ->
+                        val col = when (l.heard) { Heard.CLEAR -> Level.STRONG; Heard.BREAKING -> Level.PATCHY; Heard.LOST -> Level.NONE }
+                        dynamic += Marker(map).apply {
+                            position = GeoPoint(l.lat, l.lon)
+                            icon = dot(levelArgb(col, 255), 0xFF000000.toInt(), 34)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            title = "You logged: ${l.heard.label}"
+                            snippet = l.station ?: "Any DAB"
+                        }
+                    }
+                map.overlays.addAll(1, dynamic)
+                map.invalidate()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("Dabsmith", "Map redraw failed", e)
+            } finally {
+                busy = false
+            }
         }
     }
 
     Box(modifier.fillMaxSize()) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                MapView(ctx).apply {
-                    setTileSource(TileSourceFactory.MAPNIK)
-                    setMultiTouchControls(true)
-                    controller.setZoom(11.0)
-                    val loc = AppGraph.location.fix.value
-                    controller.setCenter(if (loc != null) GeoPoint(loc.latitude, loc.longitude) else GeoPoint(53.70, -2.32))
-                    addMapListener(DelayedMapListener(object : MapListener {
-                        override fun onScroll(event: ScrollEvent?): Boolean { redraw(this@apply); return false }
-                        override fun onZoom(event: ZoomEvent?): Boolean { redraw(this@apply); return false }
-                    }, 500))
-                    setOnTouchListener { _, _ -> followMe = false; false }
-                    mapRef = this
-                    post { redraw(this) }
-                }
-            },
-        )
+        AndroidView(modifier = Modifier.fillMaxSize(), factory = { mapView })
 
-        // Pause/resume tiles with the screen.
-        DisposableEffect(lifecycle, mapRef) {
+        // Hook the map up once; pause/resume tiles with the screen and only shut it down when leaving the tab.
+        DisposableEffect(Unit) {
+            val listener = DelayedMapListener(object : MapListener {
+                override fun onScroll(event: ScrollEvent?): Boolean { redraw(mapView); return false }
+                override fun onZoom(event: ZoomEvent?): Boolean { redraw(mapView); return false }
+            }, 500)
+            mapView.addMapListener(listener)
+            mapView.setOnTouchListener { _, _ -> followMe = false; false }
             val obs = LifecycleEventObserver { _, e ->
                 when (e) {
-                    Lifecycle.Event.ON_RESUME -> mapRef?.onResume()
-                    Lifecycle.Event.ON_PAUSE -> mapRef?.onPause()
+                    Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                    Lifecycle.Event.ON_PAUSE -> mapView.onPause()
                     else -> {}
                 }
             }
             lifecycle.addObserver(obs)
-            onDispose { lifecycle.removeObserver(obs); mapRef?.onDetach() }
+            mapView.onResume()
+            mapView.post { redraw(mapView) }
+            onDispose {
+                lifecycle.removeObserver(obs)
+                mapView.removeMapListener(listener)
+                job?.cancel()
+                mapView.onPause()
+                mapView.onDetach()
+            }
         }
 
         // Redraw when the target, model, data or logs change.
