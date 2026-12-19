@@ -19,7 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bedroomcode.dabsmith.core.Level
-import com.bedroomcode.dabsmith.data.Heard
+import com.bedroomcode.dabsmith.core.Heard
 import com.bedroomcode.dabsmith.location.AppGraph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +46,7 @@ fun MapScreen(modifier: Modifier) {
     var onlyStation by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var followMe by remember { mutableStateOf(true) }
+    val tilesLeft by AppGraph.terrain.downloading.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val lifecycle = (ctx as androidx.activity.ComponentActivity).lifecycle
@@ -77,7 +78,7 @@ fun MapScreen(modifier: Modifier) {
         job = scope.launch {
             busy = true
             try {
-                val cols = 56
+                val cols = 48
                 val rows = (cols * map.height / map.width.toFloat()).toInt().coerceIn(20, 120)
                 val p = AppGraph.params.value
                 val t = targetNow.value
@@ -203,6 +204,11 @@ fun MapScreen(modifier: Modifier) {
                 )
             }
             if (busy) LinearProgressIndicator(Modifier.width(160.dp).padding(top = 4.dp))
+            if (tilesLeft > 0) Text(
+                "Downloading height maps… $tilesLeft left",
+                Modifier.padding(top = 4.dp).clip(RoundedCornerShape(8.dp)).background(Panel).padding(horizontal = 8.dp, vertical = 4.dp),
+                fontSize = 12.sp, color = Color(0xFFF5A623),
+            )
         }
 
         // Legend + recentre.

@@ -20,7 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bedroomcode.dabsmith.core.AheadWarning
 import com.bedroomcode.dabsmith.core.EnsembleSignal
 import com.bedroomcode.dabsmith.core.Level
-import com.bedroomcode.dabsmith.data.Heard
+import com.bedroomcode.dabsmith.core.Heard
 import com.bedroomcode.dabsmith.data.TxRepository
 import com.bedroomcode.dabsmith.location.AppGraph
 import com.bedroomcode.dabsmith.location.DriveService
@@ -42,6 +42,8 @@ fun NowScreen(
     val repoState by AppGraph.repo.state.collectAsStateWithLifecycle()
     val listening by AppGraph.settings.listening.collectAsStateWithLifecycle()
     val driving by DriveService.running.collectAsStateWithLifecycle()
+    val tilesLeft by AppGraph.terrain.downloading.collectAsStateWithLifecycle()
+    val useTerrain by AppGraph.settings.useTerrain.collectAsStateWithLifecycle()
     var filter by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(setOf<String>()) }
     var toast by remember { mutableStateOf<String?>(null) }
@@ -105,6 +107,15 @@ fun NowScreen(
                             "${snap.usableStations} stations on ${snap.usableEnsembles} multiplexes usable here",
                             fontWeight = FontWeight.SemiBold,
                         )
+                        Text(
+                            when {
+                                !useTerrain -> "Hills: off (distance-only estimate)"
+                                tilesLeft > 0 -> "Downloading height maps… $tilesLeft left"
+                                snap.terrainUsed -> "Hills between you and each mast included"
+                                else -> "Height maps loading for this area…"
+                            },
+                            fontSize = 13.sp, color = if (snap.terrainUsed && useTerrain) Color(0xFF6FCF97) else Color(0xFFF5A623),
+                        )
                         if (listening != null) TextButton(onClick = { AppGraph.settings.setListening(null) }) {
                             Text("Stop tracking $listening")
                         }
@@ -150,7 +161,7 @@ fun NowScreen(
                     }
                 }
                 toast?.let { Text(it, color = Color(0xFF8B95A1), modifier = Modifier.padding(top = 4.dp)) }
-                Text("Only tap when it's safe — or use the buttons on the drive-mode notification.",
+                Text("Logged spots correct the map and warnings within about 400 m. Only tap when it's safe, or use the drive-mode notification buttons.",
                     style = MaterialTheme.typography.bodySmall, color = Color(0xFF6B7480))
             }
 
@@ -184,7 +195,7 @@ fun NowScreen(
                 )
             }
             item {
-                Text("Predictions come from Ofcom transmitter data and a terrain-free model, so hills and cuttings can still catch you out. Log what you hear and it will learn.",
+                Text("Predictions combine Ofcom transmitter data with real hill heights. Spots you log as Lost or Clear override the prediction within about 400 m.",
                     style = MaterialTheme.typography.bodySmall, color = Color(0xFF6B7480))
             }
         }

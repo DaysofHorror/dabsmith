@@ -22,7 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bedroomcode.dabsmith.core.Level
 import com.bedroomcode.dabsmith.core.Terrain
 import com.bedroomcode.dabsmith.data.DEFAULT_OFCOM_URL
-import com.bedroomcode.dabsmith.data.Heard
+import com.bedroomcode.dabsmith.core.Heard
 import com.bedroomcode.dabsmith.data.TxRepository
 import com.bedroomcode.dabsmith.location.AppGraph
 import kotlinx.coroutines.launch
@@ -49,7 +49,7 @@ fun LogScreen(modifier: Modifier) {
                     Text("${logs.size} reports", fontWeight = FontWeight.SemiBold)
                     Text(
                         when {
-                            logs.size < 3 -> "Log at least 3 spots (clear and lost) and Dabsmith will start correcting its predictions for your car."
+                            logs.size < 3 -> "Each report fixes the prediction within about 400 m of that spot. With 8 or more reports Dabsmith also adjusts for your car overall."
                             else -> "From your reports, predictions are adjusted by ${"%+.1f".format(learned)} dB" +
                                 if (auto) "." else " (auto-calibration is off in Settings)."
                         },
@@ -134,6 +134,22 @@ fun SettingsScreen(modifier: Modifier) {
                 fontSize = 12.sp, color = Color(0xFF6B7480))
         }
 
+        Section("Hills (height maps)") {
+            val useTerrain by s.useTerrain.collectAsStateWithLifecycle()
+            val tilesLeft by AppGraph.terrain.downloading.collectAsStateWithLifecycle()
+            val version by AppGraph.terrain.version.collectAsStateWithLifecycle()
+            val info = remember(version, tilesLeft) { AppGraph.terrain.cacheInfo() }
+            SwitchRow("Account for hills between you and each mast", useTerrain) { s.setUseTerrain(it) }
+            Text(
+                "${info.first} map tiles saved (${"%.1f".format(info.second / 1_048_576.0)} MB)" +
+                    if (tilesLeft > 0) " · downloading $tilesLeft" else "",
+                fontSize = 13.sp, color = Color(0xFF8B95A1),
+            )
+            Text("Free ground-height data from AWS Terrain Tiles. Each new area downloads about 10–20 MB once, then works offline.",
+                fontSize = 12.sp, color = Color(0xFF6B7480))
+            TextButton(onClick = { AppGraph.terrain.clearCache() }) { Text("Delete saved height maps") }
+        }
+
         Section("Your area") {
             Terrain.entries.forEach { t ->
                 Row(Modifier.fillMaxWidth().selectable(terrain == t, onClick = { s.setTerrain(t) }),
@@ -159,12 +175,12 @@ fun SettingsScreen(modifier: Modifier) {
         Section("How accurate is it?") {
             Text(
                 "Dabsmith uses Ofcom's published list of every UK DAB transmitter (location, power, mast height and " +
-                    "aerial pattern) and estimates the signal with the Okumura–Hata radio model. It doesn't know the exact " +
-                    "hills, cuttings and buildings between you and each mast, so treat it as a forecast. Your reception " +
-                    "log corrects it for your own car and roads.",
+                    "aerial pattern) and traces the ground between you and each mast using height maps, working out " +
+                    "how much each hill blocks the signal (Deygout diffraction). It can't see buildings, trees or cuttings " +
+                    "narrower than about 90 m, so treat it as a forecast. Your reception log fixes the spots it gets wrong.",
                 color = Color(0xFF8B95A1), fontSize = 13.sp,
             )
-            Text("Map © OpenStreetMap contributors. Transmitter data © Ofcom.", fontSize = 12.sp, color = Color(0xFF6B7480))
+            Text("Map © OpenStreetMap contributors. Transmitter data © Ofcom. Terrain: AWS Terrain Tiles (Mapzen).", fontSize = 12.sp, color = Color(0xFF6B7480))
         }
         Spacer(Modifier.height(20.dp))
     }

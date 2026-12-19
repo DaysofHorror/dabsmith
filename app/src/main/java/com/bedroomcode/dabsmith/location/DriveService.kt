@@ -12,7 +12,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.bedroomcode.dabsmith.R
 import com.bedroomcode.dabsmith.core.AheadWarning
-import com.bedroomcode.dabsmith.data.Heard
+import com.bedroomcode.dabsmith.core.Heard
 import com.bedroomcode.dabsmith.ui.MainActivity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -36,6 +36,7 @@ object AppGraph {
     lateinit var repo: TxRepository; private set
     lateinit var logs: LogStore; private set
     lateinit var location: LocationHub; private set
+    lateinit var terrain: TerrainTiles; private set
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var ready = false
 
@@ -50,6 +51,7 @@ object AppGraph {
         repo = TxRepository(app, settings)
         logs = LogStore(app)
         location = LocationHub(app)
+        terrain = TerrainTiles(app, scope)
 
         val groundM = location.fix.map { loc ->
             if (loc != null && loc.hasAltitude()) {
@@ -58,14 +60,23 @@ object AppGraph {
             } else 100.0
         }.distinctUntilChanged()
 
-        params = combine(settings.terrain, settings.manualOffset, settings.autoCalibrate, logs.logs, groundM) {
-                t, manual, auto, _, g ->
-            ModelParams(terrain = t, offsetDb = manual + if (auto) logs.learnedOffset() else 0.0, groundM = g)
+        val base = combine(settings.terrain, settings.manualOffset, settings.autoCalibrate, logs.logs, groundM) {
+                t, manual, auto, all, g ->
+            ModelParams(
+                terrain = t, offsetDb = manual + if (auto) logs.learnedOffset() else 0.0, groundM = g,
+                logs = all.map { it.toPoint() },
+            )
+        }
+        params = combine(base, settings.useTerrain, terrain.version) { b, use, v ->
+            b.copy(dem = if (use) terrain else null, demVersion = v)
         }.stateIn(scope, SharingStarted.Eagerly, ModelParams())
 
         var lastHeading: Double? = null
         var lastLoc: Location? = null
-        live = combine(repo.state, location.fix, params, settings.listening, logs.logs) { s, loc, p, station, allLogs ->
+        val steadyFix = location.fix.distinctUntilChanged { a, b ->
+            a != null && b != null && a.distanceTo(b) < 40f && b.time - a.time < 5_000
+        }
+        live = combine(repo.state, steadyFix, params, settings.listening, logs.logs) { s, loc, p, station, allLogs ->
             Inputs(s, loc, p, station, allLogs)
         }.mapLatest { i ->
             val engine = when (val s = i.state) {
@@ -112,7 +123,7 @@ object AppGraph {
         val loc = location.fix.value ?: return false
         val engine = repo.engine ?: return false
         val station = settings.listening.value
-        val raw = engine.targetAt(loc.latitude, loc.longitude, station, params.value.copy(offsetDb = 0.0))
+        val raw = engine.targetAt(loc.latitude, loc.longitude, station, params.value.copy(offsetDb = 0.0, logs = emptyList()))
         logs.add(ReceptionLog(System.currentTimeMillis(), loc.latitude, loc.longitude, station, heard, raw))
         return true
     }

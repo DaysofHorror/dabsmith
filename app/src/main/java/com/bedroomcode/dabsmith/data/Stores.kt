@@ -3,6 +3,8 @@ package com.bedroomcode.dabsmith.data
 import android.content.Context
 import android.net.Uri
 import com.bedroomcode.dabsmith.core.CoverageEngine
+import com.bedroomcode.dabsmith.core.Heard
+import com.bedroomcode.dabsmith.core.LogPoint
 import com.bedroomcode.dabsmith.core.Level
 import com.bedroomcode.dabsmith.core.Terrain
 import com.bedroomcode.dabsmith.core.TxParser
@@ -104,8 +106,6 @@ class TxRepository(private val ctx: Context, private val settings: Settings) {
     }
 }
 
-enum class Heard(val label: String) { CLEAR("Clear"), BREAKING("Breaking up"), LOST("Lost") }
-
 data class ReceptionLog(
     val timeMs: Long,
     val lat: Double,
@@ -114,7 +114,9 @@ data class ReceptionLog(
     val heard: Heard,
     /** What the model predicted here, before any calibration offset. */
     val predictedDb: Double,
-)
+) {
+    fun toPoint() = LogPoint(lat, lon, station, heard)
+}
 
 /** The user's own reception reports, saved as JSON. Used to correct predictions. */
 class LogStore(ctx: Context) {
@@ -128,7 +130,7 @@ class LogStore(ctx: Context) {
 
     /**
      * Learned offset (dB) that best lines predictions up with what was actually heard.
-     * Needs at least 3 reports; clamped to ±20 dB.
+     * Local learning fixes individual spots, so this only kicks in with 8+ reports and stays within ±10 dB.
      */
     fun learnedOffset(): Double {
         val suggestions = _logs.value.map { l ->
@@ -138,10 +140,10 @@ class LogStore(ctx: Context) {
                 Heard.LOST -> if (l.predictedDb <= Level.PATCHY_DB - 2) 0.0 else Level.PATCHY_DB - 2 - l.predictedDb
             }
         }.sorted()
-        if (suggestions.size < 3) return 0.0
+        if (suggestions.size < 8) return 0.0
         val mid = suggestions.size / 2
         val median = if (suggestions.size % 2 == 1) suggestions[mid] else (suggestions[mid - 1] + suggestions[mid]) / 2
-        return median.coerceIn(-20.0, 20.0)
+        return median.coerceIn(-10.0, 10.0)
     }
 
     private fun load(): List<ReceptionLog> = try {
@@ -184,6 +186,7 @@ class Settings(ctx: Context) {
     val spokenWarnings = MutableStateFlow(prefs.getBoolean("spoken", true))
     val keepScreenOn = MutableStateFlow(prefs.getBoolean("screen_on", true))
     val dataUrl = MutableStateFlow(prefs.getString("url", DEFAULT_OFCOM_URL)!!)
+    val useTerrain = MutableStateFlow(prefs.getBoolean("terrain_on", true))
 
     fun setListening(v: String?) { listening.value = v; prefs.edit().putString("listening", v).apply() }
     fun setTerrain(v: Terrain) { terrain.value = v; prefs.edit().putString("terrain", v.name).apply() }
@@ -191,5 +194,6 @@ class Settings(ctx: Context) {
     fun setAutoCalibrate(v: Boolean) { autoCalibrate.value = v; prefs.edit().putBoolean("autocal", v).apply() }
     fun setSpokenWarnings(v: Boolean) { spokenWarnings.value = v; prefs.edit().putBoolean("spoken", v).apply() }
     fun setKeepScreenOn(v: Boolean) { keepScreenOn.value = v; prefs.edit().putBoolean("screen_on", v).apply() }
+    fun setUseTerrain(v: Boolean) { useTerrain.value = v; prefs.edit().putBoolean("terrain_on", v).apply() }
     fun setDataUrl(v: String) { dataUrl.value = v; prefs.edit().putString("url", v).apply() }
 }
